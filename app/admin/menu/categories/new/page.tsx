@@ -19,7 +19,7 @@ export default function NewCategoryPage() {
     description: "",
     display_order: 100,
     is_active: true,
-    category_type: "food" as "food" | "drink",
+    category_type: "food" as "food" | "drink" | "happy-hour",
   });
 
   const handleSlugChange = (name: string) => {
@@ -41,7 +41,13 @@ export default function NewCategoryPage() {
 
       router.push("/menu/categories");
     } catch (error: any) {
-      alert(error.message);
+      if (error?.code === "23514" || error?.message?.includes("menu_categories_category_type_check")) {
+        alert(
+          "Database check constraint needs to be updated to allow 'happy-hour' category type. Please run supabase/migrations/20261206000000_add_happy_hour_category_type.sql in Supabase SQL Editor."
+        );
+      } else {
+        alert(error.message);
+      }
     } finally {
       setLoading(false);
     }
@@ -102,13 +108,14 @@ export default function NewCategoryPage() {
                 id="category_type"
                 value={formData.category_type}
                 onChange={(e) =>
-                  setFormData({ ...formData, category_type: e.target.value as "food" | "drink" })
+                  setFormData({ ...formData, category_type: e.target.value as "food" | "drink" | "happy-hour" })
                 }
                 required
                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-theme-sm text-gray-900 dark:border-gray-700 dark:bg-gray-800 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500"
               >
                 <option value="food">Food</option>
                 <option value="drink">Drink</option>
+                <option value="happy-hour">Happy Hours</option>
               </select>
             </div>
           </div>

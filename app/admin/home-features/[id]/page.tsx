@@ -28,7 +28,7 @@ export default function EditHomeFeaturePage() {
   const [originalImagePath, setOriginalImagePath] = useState<string | null>(null);
   const [linkType, setLinkType] = useState<'none' | 'route' | 'custom'>('none');
   const [customLink, setCustomLink] = useState('');
-  const [menuType, setMenuType] = useState<'default' | 'food' | 'drink'>('default');
+  const [menuType, setMenuType] = useState<'default' | 'food' | 'drink' | 'happy-hour'>('default');
 
   const routes = [
     { value: '/', label: 'Home' },
@@ -59,11 +59,14 @@ export default function EditHomeFeaturePage() {
       if (data) {
         let existingLink = data.link || '';
         // Parse menu type from link if exists
-        let currentMenuType: 'default' | 'food' | 'drink' = 'default';
+        let currentMenuType: 'default' | 'food' | 'drink' | 'happy-hour' = 'default';
 
         if (existingLink.includes('/menu?type=')) {
           if (existingLink.includes('type=food')) currentMenuType = 'food';
           else if (existingLink.includes('type=drink')) currentMenuType = 'drink';
+          else if (existingLink.includes('type=happy-hour') || existingLink.includes('type=happy_hour')) {
+            currentMenuType = 'happy-hour';
+          }
           // Strip query param for formData link so it matches radio button value
           existingLink = '/menu';
         }
@@ -77,6 +80,7 @@ export default function EditHomeFeaturePage() {
           display_order: data.display_order || 100,
           is_active: data.is_active ?? true,
         });
+        setMenuType(currentMenuType);
         setLinkType(linkTypeValue);
         setCustomLink(isRoute ? '' : existingLink);
 
@@ -251,7 +255,7 @@ export default function EditHomeFeaturePage() {
                     {formData.link === '/menu' && (
                       <div className="bg-gray-50 dark:bg-gray-900 p-3 rounded-lg border border-gray-200 dark:border-gray-700">
                         <span className="text-xs font-semibold text-gray-500 uppercase tracking-wide mb-2 block">Menu Tab Target</span>
-                        <div className="flex gap-4">
+                        <div className="flex flex-wrap gap-4">
                           <label className="flex items-center gap-2 cursor-pointer">
                             <input
                               type="radio"
@@ -281,6 +285,16 @@ export default function EditHomeFeaturePage() {
                               className="w-3 h-3 text-brand-500"
                             />
                             <span className="text-sm text-gray-600 dark:text-gray-400">Drinks</span>
+                          </label>
+                          <label className="flex items-center gap-2 cursor-pointer">
+                            <input
+                              type="radio"
+                              name="menuType"
+                              checked={menuType === 'happy-hour'}
+                              onChange={() => setMenuType('happy-hour')}
+                              className="w-3 h-3 text-brand-500"
+                            />
+                            <span className="text-sm text-gray-600 dark:text-gray-400">Happy Hours</span>
                           </label>
                         </div>
                       </div>

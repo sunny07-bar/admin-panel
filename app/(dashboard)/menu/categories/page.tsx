@@ -210,15 +210,31 @@ export default function MenuCategoriesPage() {
                     {category.display_order}
                   </td>
                   <td className="px-6 py-4">
-                    <span
-                      className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
-                        category.category_type === 'food'
-                          ? "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400"
-                          : "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-400"
-                      }`}
-                    >
-                      {category.category_type === 'food' ? 'Food' : 'Drink'}
-                    </span>
+                    {(() => {
+                      const isHappyHour =
+                        category.category_type === 'happy-hour' ||
+                        category.category_type === 'happy_hour' ||
+                        category.slug?.toLowerCase() === 'happy-hour' ||
+                        category.name?.toLowerCase().includes('happy hour');
+                      if (isHappyHour) {
+                        return (
+                          <span className="inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium bg-purple-100 text-purple-700 dark:bg-purple-500/20 dark:text-purple-400">
+                            Happy Hours
+                          </span>
+                        );
+                      }
+                      return (
+                        <span
+                          className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                            category.category_type === 'food'
+                              ? "bg-amber-100 text-amber-700 dark:bg-amber-500/20 dark:text-amber-400"
+                              : "bg-blue-100 text-blue-700 dark:bg-blue-500/20 dark:text-blue-400"
+                          }`}
+                        >
+                          {category.category_type === 'food' ? 'Food' : 'Drink'}
+                        </span>
+                      );
+                    })()}
                   </td>
                   <td className="px-6 py-4 text-right">
                     <div className="flex items-center justify-end gap-2">
