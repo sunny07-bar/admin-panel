@@ -9,6 +9,7 @@ import BackButton from "@/components/common/BackButton";
 import Input from "@/components/form/input/InputField";
 import Label from "@/components/form/Label";
 import Button from "@/components/ui/button/Button";
+import { revalidateWebsitePath } from "@/lib/utils/menuSlug";
 
 export default function NewHomeFeaturePage() {
   const router = useRouter();
@@ -79,6 +80,7 @@ export default function NewHomeFeaturePage() {
 
       if (error) throw error;
 
+      revalidateWebsitePath("/");
       router.push("/admin/home-features");
     } catch (error: any) {
       alert(error.message);

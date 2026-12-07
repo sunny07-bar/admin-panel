@@ -8,6 +8,7 @@ import Input from "@/components/form/input/InputField";
 import Label from "@/components/form/Label";
 import Button from "@/components/ui/button/Button";
 import TextArea from "@/components/form/input/TextArea";
+import { revalidateWebsitePath } from "@/lib/utils/menuSlug";
 
 export default function NewCategoryPage() {
   const router = useRouter();
@@ -39,7 +40,8 @@ export default function NewCategoryPage() {
 
       if (error) throw error;
 
-      router.push("/menu/categories");
+      revalidateWebsitePath("/menu");
+      router.push("/admin/menu/categories");
     } catch (error: any) {
       if (error?.code === "23514" || error?.message?.includes("menu_categories_category_type_check")) {
         alert(

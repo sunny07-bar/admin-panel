@@ -11,12 +11,18 @@ import Label from "@/components/form/Label";
 import Button from "@/components/ui/button/Button";
 import TextArea from "@/components/form/input/TextArea";
 import Select from "@/components/form/Select";
+import {
+  slugifyMenuText,
+  ensureUniqueMenuItemSlug,
+  revalidateWebsitePath,
+} from "@/lib/utils/menuSlug";
 
 export default function NewMenuItemPage() {
   const router = useRouter();
   const supabase = createClient();
   const [loading, setLoading] = useState(false);
   const [categories, setCategories] = useState<any[]>([]);
+  const [slugManuallyEdited, setSlugManuallyEdited] = useState(false);
   const [formData, setFormData] = useState({
     category_id: "",
     name: "",
@@ -35,11 +41,20 @@ export default function NewMenuItemPage() {
       const { data } = await supabase
         .from("menu_categories")
         .select("id, name")
-        .eq("is_active", true);
+        .eq("is_active", true)
+        .order("display_order", { ascending: true });
       if (data) setCategories(data);
     };
     fetchCategories();
   }, [supabase]);
+
+  const handleNameChange = (name: string) => {
+    setFormData((prev) => ({
+      ...prev,
+      name,
+      slug: slugManuallyEdited ? prev.slug : slugifyMenuText(name),
+    }));
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -63,16 +78,27 @@ export default function NewMenuItemPage() {
         imagePath = filePath;
       }
 
+      const uniqueSlug = await ensureUniqueMenuItemSlug(
+        supabase,
+        formData.slug || formData.name,
+        formData.category_id
+      );
+
+      const parsedPrice = formData.base_price !== "" ? parseFloat(formData.base_price) : NaN;
+      const parsedSpicy = parseInt(formData.spicy_level.toString(), 10);
+
       const { error } = await supabase.from("menu_items").insert({
         ...formData,
-        base_price: formData.base_price ? parseFloat(formData.base_price) : null,
-        spicy_level: parseInt(formData.spicy_level.toString()),
+        slug: uniqueSlug,
+        base_price: !Number.isNaN(parsedPrice) ? parsedPrice : null,
+        spicy_level: Number.isNaN(parsedSpicy) ? 0 : Math.min(3, Math.max(0, parsedSpicy)),
         image_path: imagePath,
       });
 
       if (error) throw error;
 
-      router.push("/menu/items");
+      revalidateWebsitePath("/menu");
+      router.push("/admin/menu/items");
     } catch (error: any) {
       alert(error.message);
     } finally {
@@ -110,7 +136,7 @@ export default function NewMenuItemPage() {
               <Input
                 id="name"
                 value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                onChange={(e) => handleNameChange(e.target.value)}
                 required
               />
             </div>
@@ -120,9 +146,15 @@ export default function NewMenuItemPage() {
               <Input
                 id="slug"
                 value={formData.slug}
-                onChange={(e) => setFormData({ ...formData, slug: e.target.value })}
+                onChange={(e) => {
+                  setSlugManuallyEdited(true);
+                  setFormData({ ...formData, slug: e.target.value });
+                }}
                 required
               />
+              <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">
+                Auto-generated from name. Duplicate slugs across categories automatically get a unique suffix.
+              </p>
             </div>
 
             <div>
@@ -154,7 +186,10 @@ export default function NewMenuItemPage() {
                 min="0"
                 max="3"
                 value={formData.spicy_level}
-                onChange={(e) => setFormData({ ...formData, spicy_level: parseInt(e.target.value) })}
+                onChange={(e) => {
+                  const val = parseInt(e.target.value, 10);
+                  setFormData({ ...formData, spicy_level: Number.isNaN(val) ? 0 : val });
+                }}
               />
             </div>
 

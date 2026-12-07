@@ -11,6 +11,10 @@ import Input from "@/components/form/input/InputField";
 import Label from "@/components/form/Label";
 import Button from "@/components/ui/button/Button";
 import TextArea from "@/components/form/input/TextArea";
+import {
+  ensureUniqueMenuItemSlug,
+  revalidateWebsitePath,
+} from "@/lib/utils/menuSlug";
 
 export default function EditMenuItemPage() {
   const router = useRouter();
@@ -76,9 +80,7 @@ export default function EditMenuItemPage() {
     setLoading(true);
 
     try {
-      let imagePath = currentImage
-        ? currentImage.split("/storage/v1/object/public/menu-items/")[1]
-        : null;
+      let imagePath: string | null = originalImagePath;
 
       if (imageFile) {
         // Delete old image if exists
@@ -108,18 +110,31 @@ export default function EditMenuItemPage() {
         imagePath = filePath;
       }
 
+      const itemId = Array.isArray(params.id) ? params.id[0] : params.id;
+      const uniqueSlug = await ensureUniqueMenuItemSlug(
+        supabase,
+        formData.slug || formData.name,
+        formData.category_id,
+        itemId
+      );
+
+      const parsedPrice = formData.base_price !== "" ? parseFloat(formData.base_price) : NaN;
+      const parsedSpicy = parseInt(formData.spicy_level.toString(), 10);
+
       const { error } = await supabase
         .from("menu_items")
         .update({
           ...formData,
-          base_price: formData.base_price ? parseFloat(formData.base_price) : null,
-          spicy_level: parseInt(formData.spicy_level.toString()),
+          slug: uniqueSlug,
+          base_price: !Number.isNaN(parsedPrice) ? parsedPrice : null,
+          spicy_level: Number.isNaN(parsedSpicy) ? 0 : Math.min(3, Math.max(0, parsedSpicy)),
           image_path: imagePath,
         })
         .eq("id", params.id);
 
       if (error) throw error;
 
+      revalidateWebsitePath("/menu");
       router.refresh();
       router.push("/menu/items");
     } catch (error: any) {
@@ -207,7 +222,10 @@ export default function EditMenuItemPage() {
                 min="0"
                 max="3"
                 value={formData.spicy_level}
-                onChange={(e) => setFormData({ ...formData, spicy_level: parseInt(e.target.value) })}
+                onChange={(e) => {
+                  const val = parseInt(e.target.value, 10);
+                  setFormData({ ...formData, spicy_level: Number.isNaN(val) ? 0 : val });
+                }}
               />
             </div>
 

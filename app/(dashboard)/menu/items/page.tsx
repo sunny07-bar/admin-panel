@@ -8,6 +8,7 @@ import Input from "@/components/form/input/InputField";
 import { PlusIcon, TrashBinIcon } from "@/icons";
 import BackButton from "@/components/common/BackButton";
 import { getImageUrl } from "@/lib/utils/image-utils";
+import { revalidateWebsitePath } from "@/lib/utils/menuSlug";
 
 export default function MenuItemsPage() {
   const supabase = createClient();
@@ -149,6 +150,7 @@ export default function MenuItemsPage() {
       }
 
       console.log("Menu item deleted successfully:", data);
+      revalidateWebsitePath("/menu");
 
       // Refresh the items list
       await fetchItems();
