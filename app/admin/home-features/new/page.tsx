@@ -46,7 +46,6 @@ export default function NewHomeFeaturePage() {
     { value: '/contact', label: 'Contact' },
     { value: '/gallery', label: 'Gallery' },
     { value: '/offers', label: 'Offers' },
-    { value: '/order', label: 'Order' },
   ];
 
   const handleSubmit = async (e: React.FormEvent) => {

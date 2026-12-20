@@ -50,7 +50,6 @@ export default function EditHomeFeaturePage() {
     { value: '/contact', label: 'Contact' },
     { value: '/gallery', label: 'Gallery' },
     { value: '/offers', label: 'Offers' },
-    { value: '/order', label: 'Order' },
   ];
 
   useEffect(() => {
