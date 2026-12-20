@@ -11,6 +11,15 @@ import Label from "@/components/form/Label";
 import Button from "@/components/ui/button/Button";
 import TextArea from "@/components/form/input/TextArea";
 import Select from "@/components/form/Select";
+import {
+  AccessibilityNotice,
+  ValidationErrorSummary,
+} from "@/components/common/AccessibilityNotice";
+import {
+  ADA_GUIDANCE,
+  normalizeText,
+  validateGalleryAccessibility,
+} from "@/lib/accessibility-validation";
 
 export default function NewGalleryImagePage() {
   const router = useRouter();
@@ -24,28 +33,39 @@ export default function NewGalleryImagePage() {
   });
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [imagePreview, setImagePreview] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const validation = validateGalleryAccessibility({
+      caption: formData.caption,
+      hasImage: Boolean(imageFile),
+    });
+    if (!validation.valid) {
+      setFieldErrors(validation.fieldErrors);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    setFieldErrors({});
     setLoading(true);
 
     try {
-      if (!imageFile) {
-        alert("Please select an image");
-        setLoading(false);
+      const selectedFile = imageFile;
+      if (!selectedFile) {
         return;
       }
 
       console.log("Starting image upload process...");
-      console.log("Original file:", imageFile.name, imageFile.size, "bytes");
+      console.log("Original file:", selectedFile.name, selectedFile.size, "bytes");
 
       // Compress and convert to WebP (under 100KB, maintains quality)
       console.log("Compressing image...");
-      const compressedFile = await compressImageToWebP(imageFile);
+      const compressedFile = await compressImageToWebP(selectedFile);
       console.log("Compressed file:", compressedFile.name, compressedFile.size, "bytes");
 
       // Generate unique filename to ensure cache busting when images are updated
-      const fileName = generateUniqueImageFilename(imageFile.name);
+      const fileName = generateUniqueImageFilename(selectedFile.name);
       const filePath = `${formData.category}/${fileName}`;
       console.log("Uploading to path:", filePath);
 
@@ -65,6 +85,7 @@ export default function NewGalleryImagePage() {
 
       const { error } = await supabase.from("gallery_images").insert({
         ...formData,
+        caption: normalizeText(formData.caption),
         image_path: filePath,
       });
 
@@ -91,6 +112,9 @@ export default function NewGalleryImagePage() {
     <div className="space-y-6">
       <BackButton href="/admin/gallery" />
 
+      <AccessibilityNotice message={ADA_GUIDANCE.gallery} />
+      <ValidationErrorSummary errors={fieldErrors} />
+
       <form onSubmit={handleSubmit} className="space-y-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-dark">
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -101,9 +125,12 @@ export default function NewGalleryImagePage() {
                 type="file"
                 accept="image/*"
                 required
+                error={Boolean(fieldErrors.image)}
+                hint={fieldErrors.image}
                 onChange={(e) => {
                   const file = e.target.files?.[0] || null;
                   setImageFile(file);
+                  if (fieldErrors.image) setFieldErrors((prev) => ({ ...prev, image: "" }));
                   if (file) {
                     // Preview image
                     const reader = new FileReader();
@@ -145,11 +172,25 @@ export default function NewGalleryImagePage() {
             </div>
 
             <div>
-              <Label htmlFor="caption">Caption</Label>
+              <Label htmlFor="caption">
+                Caption (Alt Text for Screen Readers) <span className="text-red-500">*</span>
+              </Label>
               <TextArea
                 id="caption"
+                required
                 value={formData.caption}
-                onChange={(value) => setFormData({ ...formData, caption: value })}
+                placeholder="e.g., Live four-piece band playing under blue spotlights in the dining room"
+                error={Boolean(fieldErrors.caption)}
+                hint={
+                  fieldErrors.caption ||
+                  `Required (min 10 chars, 2+ words). Current length: ${normalizeText(formData.caption).length} chars.`
+                }
+                onChange={(value) => {
+                  setFormData({ ...formData, caption: value });
+                  if (fieldErrors.caption) {
+                    setFieldErrors((prev) => ({ ...prev, caption: "" }));
+                  }
+                }}
                 rows={3}
               />
             </div>

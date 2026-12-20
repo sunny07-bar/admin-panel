@@ -11,6 +11,15 @@ import Input from "@/components/form/input/InputField";
 import Label from "@/components/form/Label";
 import Button from "@/components/ui/button/Button";
 import TextArea from "@/components/form/input/TextArea";
+import {
+  AccessibilityNotice,
+  ValidationErrorSummary,
+} from "@/components/common/AccessibilityNotice";
+import {
+  ADA_GUIDANCE,
+  normalizeText,
+  validateEventAccessibility,
+} from "@/lib/accessibility-validation";
 
 export default function NewEventPage() {
   const router = useRouter();
@@ -27,6 +36,7 @@ export default function NewEventPage() {
     ticket_currency: "USD",
   });
   const [imageFile, setImageFile] = useState<File | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
   const [ticketTypes, setTicketTypes] = useState<Array<{
     name: string;
     price: string;
@@ -70,6 +80,18 @@ export default function NewEventPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+
+    const validation = validateEventAccessibility({
+      title: formData.title,
+      description: formData.description,
+      hasImage: Boolean(imageFile),
+    });
+    if (!validation.valid) {
+      setFieldErrors(validation.fieldErrors);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+    setFieldErrors({});
     
     // Validation: Either base_ticket_price OR ticket types must be set (base_ticket_price can be 0 for free events)
     const hasBasePrice = formData.base_ticket_price !== "" && formData.base_ticket_price !== null && !isNaN(parseFloat(formData.base_ticket_price))
@@ -84,10 +106,10 @@ export default function NewEventPage() {
       let imagePath = null;
 
       if (imageFile) {
-        // Compress and convert to WebP (under 100KB, maintains quality)
-        const compressedFile = await compressImageToWebP(imageFile);
-        // Generate unique filename to ensure cache busting when images are updated
-        const fileName = generateUniqueImageFilename(imageFile.name);
+        // Compress with high readability budget for event posters/flyers
+        const compressedFile = await compressImageToWebP(imageFile, 450);
+        // Generate unique filename matching the actual output format for cache busting
+        const fileName = generateUniqueImageFilename(compressedFile.name);
         const filePath = `events/${fileName}`;
 
         const { error: uploadError } = await supabase.storage
@@ -114,6 +136,8 @@ export default function NewEventPage() {
         .from("events")
         .insert({
         ...formData,
+        title: normalizeText(formData.title),
+        description: formData.description.trim(),
         slug: formData.slug?.trim()
           ? formData.slug.trim().toLowerCase().replace(/[^a-z0-9-]+/g, "-").replace(/(^-|-$)/g, "")
           : generateSlug(formData.title),
@@ -161,6 +185,9 @@ export default function NewEventPage() {
     <div className="space-y-6">
       <BackButton href="/admin/offers" />
 
+      <AccessibilityNotice message={ADA_GUIDANCE.event} />
+      <ValidationErrorSummary errors={fieldErrors} />
+
       <form onSubmit={handleSubmit} className="space-y-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-dark">
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -171,7 +198,13 @@ export default function NewEventPage() {
               <Input
                 id="title"
                 value={formData.title}
-                onChange={(e) => handleTitleChange(e.target.value)}
+                placeholder="e.g., Saturday Live Rock Tribute Night"
+                error={Boolean(fieldErrors.title)}
+                hint={fieldErrors.title}
+                onChange={(e) => {
+                  handleTitleChange(e.target.value);
+                  if (fieldErrors.title) setFieldErrors((prev) => ({ ...prev, title: "" }));
+                }}
                 required
               />
             </div>
@@ -233,16 +266,40 @@ export default function NewEventPage() {
                 id="image"
                 type="file"
                 accept="image/*"
-                onChange={(e) => setImageFile(e.target.files?.[0] || null)}
+                onChange={(e) => {
+                  setImageFile(e.target.files?.[0] || null);
+                  if (fieldErrors.description) {
+                    setFieldErrors((prev) => ({ ...prev, description: "" }));
+                  }
+                }}
               />
+              <p className="mt-1.5 text-xs text-gray-500 dark:text-gray-400">
+                If uploading an event poster/flyer, repeat lineup, times, and ticket/cover details in Description.
+              </p>
             </div>
 
             <div className="md:col-span-2">
-              <Label htmlFor="description">Description</Label>
+              <Label htmlFor="description">
+                Description {imageFile ? <span className="text-red-500">*</span> : null}
+              </Label>
               <TextArea
                 id="description"
+                required={Boolean(imageFile)}
                 value={formData.description}
-                onChange={(value) => setFormData({ ...formData, description: value })}
+                placeholder="e.g., Live band starting at 8 PM. Tickets $15 online / $20 at the door. Kitchen open late."
+                error={Boolean(fieldErrors.description)}
+                hint={
+                  fieldErrors.description ||
+                  (imageFile
+                    ? "Required because an event poster image is attached (min 15 chars, 3+ words)."
+                    : "Optional unless an event poster/flyer image is attached.")
+                }
+                onChange={(value) => {
+                  setFormData({ ...formData, description: value });
+                  if (fieldErrors.description) {
+                    setFieldErrors((prev) => ({ ...prev, description: "" }));
+                  }
+                }}
                 rows={4}
               />
             </div>

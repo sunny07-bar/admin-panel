@@ -1,26 +1,25 @@
 /**
- * Compresses and converts an image to WebP format
- * ALWAYS compresses to under 100KB while maintaining maximum quality possible
- * Uses aggressive compression if needed to guarantee target size
- * 
- * VALIDATION:
- * - File must be an image (type starts with 'image/')
- * - Output is guaranteed to be under 100KB
- * - Output is always in WebP format
- * 
- * @param file - The image file to compress
- * @param targetSizeKB - Target size in KB (default: 100)
- * @returns Compressed File object in WebP format (guaranteed under targetSizeKB)
+ * Compresses and converts an image to WebP (with JPEG fallback on Safari/WebKit
+ * where HTMLCanvasElement.toBlob does not support image/webp).
+ *
+ * Prioritizes sharpness and readable flyer/menu text:
+ * - Preserves already-compact WebP/JPEG files within bounds without re-encoding
+ * - Never writes mismatched MIME types (fixes Safari PNG fallback shrinking images to ~150px)
+ * - Caps maximum dimension at 1920px and avoids shrinking readable dimensions below 1000px long edge
+ *
+ * @param file - The image file to optimize
+ * @param targetSizeKB - Soft target file size in KB (default: 400)
+ * @returns Optimized File object in WebP or JPEG format
  * @throws Error if file is not an image or compression fails
  */
 export async function compressImageToWebP(
   file: File,
-  targetSizeKB: number = 100
+  targetSizeKB: number = 400
 ): Promise<File> {
-  // Validate file is an image
   if (!file.type || !file.type.startsWith('image/')) {
-    throw new Error(`Invalid file type: ${file.type || 'unknown'}. Please upload an image file.`)
+    throw new Error(`Invalid file type: ${file.type || 'unknown'}. Please upload an image file.`);
   }
+
   return new Promise((resolve, reject) => {
     const img = new Image();
     const canvas = document.createElement('canvas');
@@ -31,14 +30,87 @@ export async function compressImageToWebP(
       return;
     }
 
+    const objectUrl = URL.createObjectURL(file);
+    const cleanup = () => URL.revokeObjectURL(objectUrl);
+
+    const buildOutputFile = (blob: Blob, mime: 'image/webp' | 'image/jpeg'): File => {
+      const ext = mime === 'image/webp' ? '.webp' : '.jpg';
+      const baseName = file.name.replace(/\.[^/.]+$/, '') || 'image';
+      return new File([blob], `${baseName}${ext}`, {
+        type: mime,
+        lastModified: Date.now(),
+      });
+    };
+
+    const detectPreferredMime = (): 'image/webp' | 'image/jpeg' => {
+      try {
+        const probe = document.createElement('canvas');
+        probe.width = 2;
+        probe.height = 2;
+        if (probe.toDataURL('image/webp').startsWith('data:image/webp')) {
+          return 'image/webp';
+        }
+      } catch {
+        // Fallback to JPEG below
+      }
+      return 'image/jpeg';
+    };
+
+    const renderBlob = async (
+      w: number,
+      h: number,
+      quality: number,
+      mime: 'image/webp' | 'image/jpeg'
+    ): Promise<{ blob: Blob; actualMime: 'image/webp' | 'image/jpeg'; sizeKB: number } | null> => {
+      canvas.width = w;
+      canvas.height = h;
+      ctx.clearRect(0, 0, w, h);
+      ctx.imageSmoothingEnabled = true;
+      ctx.imageSmoothingQuality = 'high';
+
+      if (mime === 'image/jpeg') {
+        ctx.fillStyle = '#000000';
+        ctx.fillRect(0, 0, w, h);
+      }
+
+      ctx.drawImage(img, 0, 0, w, h);
+
+      const blob = await new Promise<Blob | null>((resolveBlob) => {
+        canvas.toBlob((result) => resolveBlob(result), mime, quality);
+      });
+
+      if (!blob) return null;
+
+      // Safari/WebKit returns image/png when image/webp is requested; re-encode as JPEG
+      if (blob.type !== mime) {
+        if (mime === 'image/webp') {
+          return renderBlob(w, h, quality, 'image/jpeg');
+        }
+        return null;
+      }
+
+      return { blob, actualMime: mime, sizeKB: blob.size / 1024 };
+    };
+
     img.onload = async () => {
       try {
-        // Start with original dimensions
-        let width = img.width;
-        let height = img.height;
-        const maxDimension = 1920; // Increased from 1400 for better quality retention
+        let width = img.naturalWidth || img.width;
+        let height = img.naturalHeight || img.height;
+        const maxDimension = 1920;
 
-        // Initial resize if too large
+        // If already reasonably sized WebP/JPEG within size budget, preserve original sharpness untouched
+        const fileSizeKB = file.size / 1024;
+        if (
+          width <= maxDimension &&
+          height <= maxDimension &&
+          fileSizeKB <= targetSizeKB &&
+          (file.type === 'image/webp' || file.type === 'image/jpeg')
+        ) {
+          cleanup();
+          resolve(file);
+          return;
+        }
+
         if (width > maxDimension || height > maxDimension) {
           if (width > height) {
             height = Math.round((height / width) * maxDimension);
@@ -49,201 +121,77 @@ export async function compressImageToWebP(
           }
         }
 
-        // Function to try compression at specific dimensions and quality
-        const tryCompress = async (w: number, h: number, q: number): Promise<{ blob: Blob; sizeKB: number } | null> => {
-          canvas.width = w;
-          canvas.height = h;
-          ctx.clearRect(0, 0, w, h);
-          ctx.drawImage(img, 0, 0, w, h);
-          
-          const blob = await new Promise<Blob | null>((resolveBlob) => {
-            canvas.toBlob(
-              (blob) => resolveBlob(blob),
-              'image/webp',
-              q
+        let preferredMime = detectPreferredMime();
+        let bestCandidate: { blob: Blob; actualMime: 'image/webp' | 'image/jpeg'; sizeKB: number } | null =
+          null;
+
+        // Pass 1: Keep full target resolution up to 1920px with high quality
+        for (const quality of [0.92, 0.86, 0.80, 0.74]) {
+          const result = await renderBlob(width, height, quality, preferredMime);
+          if (!result) continue;
+          preferredMime = result.actualMime;
+          bestCandidate = result;
+          if (result.sizeKB <= targetSizeKB) {
+            cleanup();
+            console.log(
+              `✓ Image compressed to ${result.sizeKB.toFixed(1)} KB (${result.actualMime}, q=${Math.round(
+                quality * 100
+              )}%, ${width}x${height})`
             );
-          });
-          
-          if (!blob) return null;
-          return { blob, sizeKB: blob.size / 1024 };
-        };
-
-        // Strategy 1: Try high quality first (0.95 to 0.85)
-        for (let quality = 0.95; quality >= 0.85; quality -= 0.05) {
-          const result = await tryCompress(width, height, quality);
-          if (result && result.sizeKB <= targetSizeKB) {
-              const fileName = file.name.replace(/\.[^/.]+$/, '') + '.webp';
-              const compressedFile = new File([result.blob], fileName, {
-                type: 'image/webp',
-                lastModified: Date.now(),
-              });
-              
-              // Final validation: ensure file is under target size and is WebP
-              if (result.sizeKB > targetSizeKB) {
-                console.warn(`⚠️ Compressed image is ${result.sizeKB.toFixed(2)} KB, exceeding target of ${targetSizeKB} KB. Continuing...`);
-              }
-              
-              if (compressedFile.type !== 'image/webp') {
-                reject(new Error('Failed to convert image to WebP format'));
-                return;
-              }
-              
-              console.log(`✓ Image compressed to ${result.sizeKB.toFixed(2)} KB (quality: ${(quality * 100).toFixed(0)}%, ${width}x${height})`);
-              resolve(compressedFile);
-              return;
-          }
-        }
-
-        // Strategy 2: Reduce dimensions gradually while trying different quality levels
-        let currentWidth = width;
-        let currentHeight = height;
-        const minDimension = 200; // Minimum size to maintain usability
-        
-        while (currentWidth >= minDimension && currentHeight >= minDimension) {
-          // Try quality levels from high to low
-          for (let quality = 0.90; quality >= 0.30; quality -= 0.10) {
-            const result = await tryCompress(currentWidth, currentHeight, quality);
-            if (result && result.sizeKB <= targetSizeKB) {
-              const fileName = file.name.replace(/\.[^/.]+$/, '') + '.webp';
-              const compressedFile = new File([result.blob], fileName, {
-                type: 'image/webp',
-                lastModified: Date.now(),
-              });
-              
-              // Final validation: ensure file is under target size and is WebP
-              if (result.sizeKB > targetSizeKB) {
-                console.warn(`⚠️ Compressed image is ${result.sizeKB.toFixed(2)} KB, exceeding target of ${targetSizeKB} KB. Continuing...`);
-              }
-              
-              if (compressedFile.type !== 'image/webp') {
-                reject(new Error('Failed to convert image to WebP format'));
-                return;
-              }
-              
-              console.log(`✓ Image compressed to ${result.sizeKB.toFixed(2)} KB (quality: ${(quality * 100).toFixed(0)}%, ${currentWidth}x${currentHeight})`);
-              resolve(compressedFile);
-              return;
-            }
-          }
-          
-          // Reduce dimensions by 10% for next iteration
-          currentWidth = Math.round(currentWidth * 0.90);
-          currentHeight = Math.round(currentHeight * 0.90);
-        }
-
-        // Strategy 3: If still not under target, use minimum dimensions with lowest quality
-        // This ensures we ALWAYS get under 100KB
-        const finalWidth = Math.max(minDimension, Math.round(width * 0.5));
-        const finalHeight = Math.max(minDimension, Math.round(height * 0.5));
-        
-        for (let quality = 0.50; quality >= 0.20; quality -= 0.05) {
-          const result = await tryCompress(finalWidth, finalHeight, quality);
-          if (result && result.sizeKB <= targetSizeKB) {
-              const fileName = file.name.replace(/\.[^/.]+$/, '') + '.webp';
-              const compressedFile = new File([result.blob], fileName, {
-                type: 'image/webp',
-                lastModified: Date.now(),
-              });
-              
-              // Final validation: ensure file is under target size and is WebP
-              if (result.sizeKB > targetSizeKB) {
-                console.warn(`⚠️ Compressed image is ${result.sizeKB.toFixed(2)} KB, exceeding target of ${targetSizeKB} KB. Continuing...`);
-              }
-              
-              if (compressedFile.type !== 'image/webp') {
-                reject(new Error('Failed to convert image to WebP format'));
-                return;
-              }
-              
-              console.log(`✓ Image compressed to ${result.sizeKB.toFixed(2)} KB (quality: ${(quality * 100).toFixed(0)}%, ${finalWidth}x${finalHeight})`);
-              resolve(compressedFile);
-              return;
-          }
-        }
-
-        // Strategy 4: Last resort - aggressive compression to guarantee under 100KB
-        // Keep reducing until we hit target
-        let lastWidth = finalWidth;
-        let lastHeight = finalHeight;
-        let lastQuality = 0.20;
-        
-        while (lastWidth >= 100 && lastHeight >= 100) {
-          const result = await tryCompress(lastWidth, lastHeight, lastQuality);
-          if (result) {
-            if (result.sizeKB <= targetSizeKB) {
-              const fileName = file.name.replace(/\.[^/.]+$/, '') + '.webp';
-              const compressedFile = new File([result.blob], fileName, {
-                type: 'image/webp',
-                lastModified: Date.now(),
-              });
-              
-              // Final validation: ensure file is under target size and is WebP
-              if (result.sizeKB > targetSizeKB) {
-                console.warn(`⚠️ Compressed image is ${result.sizeKB.toFixed(2)} KB, exceeding target of ${targetSizeKB} KB. Continuing...`);
-              }
-              
-              if (compressedFile.type !== 'image/webp') {
-                reject(new Error('Failed to convert image to WebP format'));
-                return;
-              }
-              
-              console.log(`✓ Image compressed to ${result.sizeKB.toFixed(2)} KB (quality: ${(lastQuality * 100).toFixed(0)}%, ${lastWidth}x${lastHeight})`);
-              resolve(compressedFile);
-              return;
-            }
-            // If still over, reduce quality further
-            if (lastQuality > 0.10) {
-              lastQuality -= 0.05;
-            } else {
-              // If quality is already low, reduce dimensions
-              lastWidth = Math.round(lastWidth * 0.90);
-              lastHeight = Math.round(lastHeight * 0.90);
-              lastQuality = 0.20; // Reset quality for new dimensions
-            }
-          } else {
-            // If blob creation failed, reduce dimensions
-            lastWidth = Math.round(lastWidth * 0.90);
-            lastHeight = Math.round(lastHeight * 0.90);
-          }
-        }
-
-        // Final fallback - use absolute minimum with lowest quality
-        const absoluteMin = 100;
-        const finalResult = await tryCompress(absoluteMin, absoluteMin, 0.10);
-        if (finalResult) {
-          const fileName = file.name.replace(/\.[^/.]+$/, '') + '.webp';
-          const compressedFile = new File([finalResult.blob], fileName, {
-            type: 'image/webp',
-            lastModified: Date.now(),
-          });
-          
-          // Final validation: ensure file is under target size and is WebP
-          if (finalResult.sizeKB > targetSizeKB) {
-            console.warn(`⚠️ Compressed image is ${finalResult.sizeKB.toFixed(2)} KB, exceeding target of ${targetSizeKB} KB. This is the minimum compression possible.`);
-          }
-          
-          if (compressedFile.type !== 'image/webp') {
-            reject(new Error('Failed to convert image to WebP format'));
+            resolve(buildOutputFile(result.blob, result.actualMime));
             return;
           }
-          
-          console.log(`✓ Image compressed to ${finalResult.sizeKB.toFixed(2)} KB (minimum size, quality: 10%, ${absoluteMin}x${absoluteMin})`);
-          resolve(compressedFile);
+        }
+
+        // Pass 2: Gentle downscale only if still larger than target, keeping long edge >= 1000px
+        const minLongEdge = Math.min(1000, Math.max(width, height));
+        let currentWidth = Math.round(width * 0.88);
+        let currentHeight = Math.round(height * 0.88);
+
+        while (Math.max(currentWidth, currentHeight) >= minLongEdge) {
+          for (const quality of [0.86, 0.78, 0.70]) {
+            const result = await renderBlob(currentWidth, currentHeight, quality, preferredMime);
+            if (!result) continue;
+            preferredMime = result.actualMime;
+            bestCandidate = result;
+            if (result.sizeKB <= targetSizeKB) {
+              cleanup();
+              console.log(
+                `✓ Image compressed to ${result.sizeKB.toFixed(1)} KB (${result.actualMime}, q=${Math.round(
+                  quality * 100
+                )}%, ${currentWidth}x${currentHeight})`
+              );
+              resolve(buildOutputFile(result.blob, result.actualMime));
+              return;
+            }
+          }
+          currentWidth = Math.round(currentWidth * 0.88);
+          currentHeight = Math.round(currentHeight * 0.88);
+        }
+
+        // Keep sharp high-resolution candidate instead of crushing into unreadable tiny dimensions
+        if (bestCandidate) {
+          cleanup();
+          console.log(
+            `✓ Using sharp image (${bestCandidate.sizeKB.toFixed(1)} KB, ${bestCandidate.actualMime})`
+          );
+          resolve(buildOutputFile(bestCandidate.blob, bestCandidate.actualMime));
           return;
         }
 
-        reject(new Error('Failed to compress image - unable to create WebP blob'));
+        cleanup();
+        reject(new Error('Failed to compress image - unable to create output blob'));
       } catch (error) {
+        cleanup();
         reject(error);
       }
     };
 
     img.onerror = () => {
+      cleanup();
       reject(new Error('Failed to load image'));
     };
 
-    // Load the image
-    img.src = URL.createObjectURL(file);
+    img.src = objectUrl;
   });
 }
-

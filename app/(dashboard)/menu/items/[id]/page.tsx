@@ -15,6 +15,15 @@ import {
   ensureUniqueMenuItemSlug,
   revalidateWebsitePath,
 } from "@/lib/utils/menuSlug";
+import {
+  AccessibilityNotice,
+  ValidationErrorSummary,
+} from "@/components/common/AccessibilityNotice";
+import {
+  ADA_GUIDANCE,
+  normalizeText,
+  validateMenuItemAccessibility,
+} from "@/lib/accessibility-validation";
 
 export default function EditMenuItemPage() {
   const router = useRouter();
@@ -38,6 +47,7 @@ export default function EditMenuItemPage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [currentImage, setCurrentImage] = useState<string | null>(null);
   const [originalImagePath, setOriginalImagePath] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const fetchData = async () => {
@@ -77,6 +87,17 @@ export default function EditMenuItemPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const validation = validateMenuItemAccessibility({
+      name: formData.name,
+      description: formData.description,
+    });
+    if (!validation.valid) {
+      setFieldErrors(validation.fieldErrors);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    setFieldErrors({});
     setLoading(true);
 
     try {
@@ -125,6 +146,8 @@ export default function EditMenuItemPage() {
         .from("menu_items")
         .update({
           ...formData,
+          name: normalizeText(formData.name),
+          description: formData.description.trim(),
           slug: uniqueSlug,
           base_price: !Number.isNaN(parsedPrice) ? parsedPrice : null,
           spicy_level: Number.isNaN(parsedSpicy) ? 0 : Math.min(3, Math.max(0, parsedSpicy)),
@@ -152,6 +175,9 @@ export default function EditMenuItemPage() {
     <div className="space-y-6">
       <BackButton />
 
+      <AccessibilityNotice message={ADA_GUIDANCE.menuItem} />
+      <ValidationErrorSummary errors={fieldErrors} />
+
       <form onSubmit={handleSubmit} className="space-y-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-dark">
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
@@ -174,11 +200,19 @@ export default function EditMenuItemPage() {
             </div>
 
             <div>
-              <Label htmlFor="name">Name</Label>
+              <Label htmlFor="name">
+                Name <span className="text-red-500">*</span>
+              </Label>
               <Input
                 id="name"
                 value={formData.name}
-                onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                placeholder="e.g., Buffalo Chicken Flatbread"
+                error={Boolean(fieldErrors.name)}
+                hint={fieldErrors.name}
+                onChange={(e) => {
+                  setFormData({ ...formData, name: e.target.value });
+                  if (fieldErrors.name) setFieldErrors((prev) => ({ ...prev, name: "" }));
+                }}
                 required
               />
             </div>
@@ -209,7 +243,18 @@ export default function EditMenuItemPage() {
               <TextArea
                 id="description"
                 value={formData.description}
-                onChange={(value) => setFormData({ ...formData, description: value })}
+                placeholder="e.g., 6 crispy wings tossed in mild or hot buffalo sauce, served with celery and ranch"
+                error={Boolean(fieldErrors.description)}
+                hint={
+                  fieldErrors.description ||
+                  "Include key ingredients, allergen notes, portion count, or combo details."
+                }
+                onChange={(value) => {
+                  setFormData({ ...formData, description: value });
+                  if (fieldErrors.description) {
+                    setFieldErrors((prev) => ({ ...prev, description: "" }));
+                  }
+                }}
                 rows={4}
               />
             </div>

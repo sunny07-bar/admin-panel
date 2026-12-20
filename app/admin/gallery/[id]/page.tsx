@@ -12,6 +12,15 @@ import Label from "@/components/form/Label";
 import Button from "@/components/ui/button/Button";
 import TextArea from "@/components/form/input/TextArea";
 import Select from "@/components/form/Select";
+import {
+  AccessibilityNotice,
+  ValidationErrorSummary,
+} from "@/components/common/AccessibilityNotice";
+import {
+  ADA_GUIDANCE,
+  normalizeText,
+  validateGalleryAccessibility,
+} from "@/lib/accessibility-validation";
 
 export default function EditGalleryImagePage() {
   const router = useRouter();
@@ -28,6 +37,7 @@ export default function EditGalleryImagePage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [currentImage, setCurrentImage] = useState<string | null>(null);
   const [originalImagePath, setOriginalImagePath] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     fetchImage();
@@ -59,6 +69,17 @@ export default function EditGalleryImagePage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const validation = validateGalleryAccessibility({
+      caption: formData.caption,
+      hasImage: Boolean(imageFile || currentImage || originalImagePath),
+    });
+    if (!validation.valid) {
+      setFieldErrors(validation.fieldErrors);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    setFieldErrors({});
     setLoading(true);
 
     try {
@@ -97,6 +118,7 @@ export default function EditGalleryImagePage() {
         .from("gallery_images")
         .update({
           ...formData,
+          caption: normalizeText(formData.caption),
           image_path: imagePath,
         })
         .eq("id", params.id);
@@ -124,6 +146,9 @@ export default function EditGalleryImagePage() {
   return (
     <div className="space-y-6">
       <BackButton href="/admin/offers" />
+
+      <AccessibilityNotice message={ADA_GUIDANCE.gallery} />
+      <ValidationErrorSummary errors={fieldErrors} />
 
       <form onSubmit={handleSubmit} className="space-y-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-dark">
@@ -178,11 +203,25 @@ export default function EditGalleryImagePage() {
             </div>
 
             <div>
-              <Label htmlFor="caption">Caption</Label>
+              <Label htmlFor="caption">
+                Caption (Alt Text for Screen Readers) <span className="text-red-500">*</span>
+              </Label>
               <TextArea
                 id="caption"
+                required
                 value={formData.caption}
-                onChange={(value) => setFormData({ ...formData, caption: value })}
+                placeholder="e.g., Live four-piece band playing under blue spotlights in the dining room"
+                error={Boolean(fieldErrors.caption)}
+                hint={
+                  fieldErrors.caption ||
+                  `Required (min 10 chars, 2+ words). Current length: ${normalizeText(formData.caption).length} chars.`
+                }
+                onChange={(value) => {
+                  setFormData({ ...formData, caption: value });
+                  if (fieldErrors.caption) {
+                    setFieldErrors((prev) => ({ ...prev, caption: "" }));
+                  }
+                }}
                 rows={3}
               />
             </div>

@@ -89,6 +89,7 @@ const Input: FC<InputProps> = ({
     required,
     autoComplete,
     minLength,
+    "aria-invalid": error || undefined,
   };
 
   // Only add value/defaultValue for non-file inputs

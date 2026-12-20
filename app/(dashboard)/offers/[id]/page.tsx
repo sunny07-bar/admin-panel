@@ -12,6 +12,15 @@ import Input from "@/components/form/input/InputField";
 import Label from "@/components/form/Label";
 import Button from "@/components/ui/button/Button";
 import TextArea from "@/components/form/input/TextArea";
+import {
+  AccessibilityNotice,
+  ValidationErrorSummary,
+} from "@/components/common/AccessibilityNotice";
+import {
+  ADA_GUIDANCE,
+  normalizeText,
+  validateOfferAccessibility,
+} from "@/lib/accessibility-validation";
 
 export default function EditOfferPage() {
   const router = useRouter();
@@ -33,6 +42,7 @@ export default function EditOfferPage() {
   const [imageFile, setImageFile] = useState<File | null>(null);
   const [currentImage, setCurrentImage] = useState<string | null>(null);
   const [originalImagePath, setOriginalImagePath] = useState<string | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     const fetchOffer = async () => {
@@ -75,6 +85,18 @@ export default function EditOfferPage() {
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const validation = validateOfferAccessibility({
+      title: formData.title,
+      description: formData.description,
+      hasImage: Boolean(imageFile || currentImage || originalImagePath),
+    });
+    if (!validation.valid) {
+      setFieldErrors(validation.fieldErrors);
+      window.scrollTo({ top: 0, behavior: "smooth" });
+      return;
+    }
+
+    setFieldErrors({});
     setLoading(true);
 
     try {
@@ -114,6 +136,8 @@ export default function EditOfferPage() {
         .from("offers")
         .update({
           ...formData,
+          title: normalizeText(formData.title),
+          description: formData.description.trim(),
           discount_value: parseFloat(formData.discount_value),
           start_date: formData.start_date ? floridaDateTimeLocalToUTC(formData.start_date) : null,
           end_date: formData.end_date ? floridaDateTimeLocalToUTC(formData.end_date) : null,
@@ -141,15 +165,26 @@ export default function EditOfferPage() {
     <div className="space-y-6">
       <BackButton href="/admin/offers" />
 
+      <AccessibilityNotice message={ADA_GUIDANCE.offer} />
+      <ValidationErrorSummary errors={fieldErrors} />
+
       <form onSubmit={handleSubmit} className="space-y-6">
         <div className="rounded-2xl border border-gray-200 bg-white p-6 dark:border-gray-800 dark:bg-gray-dark">
           <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
             <div>
-              <Label htmlFor="title">Title</Label>
+              <Label htmlFor="title">
+                Title <span className="text-red-500">*</span>
+              </Label>
               <Input
                 id="title"
                 value={formData.title}
-                onChange={(e) => setFormData({ ...formData, title: e.target.value })}
+                placeholder="e.g., Happy Hour 2-for-1 House Margaritas"
+                error={Boolean(fieldErrors.title)}
+                hint={fieldErrors.title}
+                onChange={(e) => {
+                  setFormData({ ...formData, title: e.target.value });
+                  if (fieldErrors.title) setFieldErrors((prev) => ({ ...prev, title: "" }));
+                }}
                 required
               />
             </div>
@@ -262,11 +297,30 @@ export default function EditOfferPage() {
             </div>
 
             <div className="md:col-span-2">
-              <Label htmlFor="description">Description</Label>
+              <Label htmlFor="description">
+                Description{" "}
+                {imageFile || currentImage || originalImagePath ? (
+                  <span className="text-red-500">*</span>
+                ) : null}
+              </Label>
               <TextArea
                 id="description"
+                required={Boolean(imageFile || currentImage || originalImagePath)}
                 value={formData.description}
-                onChange={(value) => setFormData({ ...formData, description: value })}
+                placeholder="e.g., Enjoy $6 well liquor, $5 onion rings, and $10 wings Tue-Fri 4-7 PM."
+                error={Boolean(fieldErrors.description)}
+                hint={
+                  fieldErrors.description ||
+                  (imageFile || currentImage || originalImagePath
+                    ? "Required because an offer image is attached (min 15 chars, 3+ words)."
+                    : "Optional unless an offer flyer/image is attached.")
+                }
+                onChange={(value) => {
+                  setFormData({ ...formData, description: value });
+                  if (fieldErrors.description) {
+                    setFieldErrors((prev) => ({ ...prev, description: "" }));
+                  }
+                }}
                 rows={4}
               />
             </div>
